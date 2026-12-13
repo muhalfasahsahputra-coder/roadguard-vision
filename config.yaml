@@ -18,8 +18,11 @@ conf_threshold: 0.28
 # Kosong [] = aktifkan seluruh 80 kelas COCO. Untuk yolov8s-worldv2.pt, isi misal ["person", "chair", "door", "wall"]
 target_classes: []
 
-# Virtual LiDAR 3D Metrik (Hugging Face Depth Anything V2 Metric Indoor)
-depth_model: "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf"
+# Virtual LiDAR 3D Metrik (Hugging Face Depth Anything V2 Metric)
+#   "indoor"  -> Depth-Anything-V2-Metric-Indoor-Small-hf (max 20m, optimal dalam ruangan)
+#   "outdoor" -> Depth-Anything-V2-Metric-Outdoor-Small-hf (Virtual KITTI 2, max 80m, jalanan)
+scene_mode: "indoor"
+depth_model: "" # Kosong = ikuti scene_mode; isi ID Hugging Face jika ingin override manual
 depth_every_n_frames: 3
 depth_colormap: "TURBO" # "TURBO" atau "INFERNO"
 
@@ -38,7 +41,7 @@ depth_thresholds:
   min_corridor_overlap: 0.12 # Cukup 12% tepi objek masuk jalur untuk terdeteksi akan tertabrak
 
 # AI Co-Pilot & Suara (System 2)
-use_gemini: false           # false = 0ms 3D Spatial Local + pre-cached Edge-TTS (tanpa latensi API)
+use_gemini: false           # false = Low-latency local 3D spatial rule + async Edge-TTS
 copilot_cooldown_sec: 3.5
 gemini_model: "gemini-3.5-flash"
 tts_voice: "id-ID-ArdiNeural"

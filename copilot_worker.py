@@ -52,7 +52,7 @@ class CopilotWorker:
             self.ai_mode_label = f"Gemini ({self.gemini_model})"
         else:
             self._client = None
-            self.ai_mode_label = "3D Spatial Local (0ms)"
+            self.ai_mode_label = "Local 3D Rule (Async TTS)"
 
         self.muted = False
         self._running = True
@@ -62,8 +62,8 @@ class CopilotWorker:
         self._pending: tuple[np.ndarray, dict] | None = None
         self._tts_cache: dict[str, bytes] = {}
 
-        self.last_message = "Sistem siap. Sensor 3D LiDAR aktif tanpa jeda."
-        self.last_source = "3D Spatial Local"
+        self.last_message = "Sistem siap. Pemandu spasial 3D aktif."
+        self.last_source = "Local 3D Rule"
         self.last_time_str = "--:--:--"
 
         self._audio_ok = False
@@ -224,7 +224,7 @@ class CopilotWorker:
                 msg, src = ai_text, self.gemini_model
             else:
                 msg = self.build_rule_based_alert(summary)
-                src = "3D Spatial Local"
+                src = "Local 3D Rule"
 
             with self._lock:
                 self.last_message = msg

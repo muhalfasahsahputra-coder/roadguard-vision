@@ -74,12 +74,21 @@ class FrameResult:
     nearest_m: float = 4.0
 
 
+DEPTH_PRESETS = {
+    "indoor": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+    "outdoor": "depth-anything/Depth-Anything-V2-Metric-Outdoor-Small-hf",
+}
+
+
 class VisionEngine:
     GRID_STEP = 4
 
-    def __init__(self, cfg: dict):
+    def __init__(self, cfg: dict, device_override: str | None = None):
         self.cfg = cfg
-        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        if device_override in ("cuda", "cpu"):
+            self.device = device_override
+        else:
+            self.device = "cuda" if torch.cuda.is_available() else "cpu"
         if self.device == "cuda":
             gpu_name = torch.cuda.get_device_name(0)
             short = gpu_name.replace("NVIDIA GeForce ", "").replace(" Laptop GPU", "")
@@ -128,7 +137,10 @@ class VisionEngine:
         }
         self._trace_ann = sv.TraceAnnotator(thickness=2, trace_length=24)
 
-        depth_model_id = cfg.get("depth_model", "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf")
+        self.scene_mode = str(cfg.get("scene_mode", "indoor")).lower()
+        depth_model_id = (cfg.get("depth_model") or "").strip() or DEPTH_PRESETS.get(
+            self.scene_mode, DEPTH_PRESETS["indoor"]
+        )
         self.depth_every_n = max(int(cfg.get("depth_every_n_frames", 3)), 1)
         cmap_name = str(cfg.get("depth_colormap", "TURBO")).upper()
         self.colormap = cv2.COLORMAP_INFERNO if cmap_name == "INFERNO" else cv2.COLORMAP_TURBO
@@ -136,6 +148,9 @@ class VisionEngine:
         self.depth_processor = AutoImageProcessor.from_pretrained(depth_model_id)
         self.depth_model = AutoModelForDepthEstimation.from_pretrained(depth_model_id).to(self.device).eval()
         self.is_metric_depth = getattr(self.depth_model.config, "depth_estimation_type", "") == "metric"
+        self.max_depth_m = float(
+            getattr(self.depth_model.config, "max_depth", 80.0 if self.scene_mode == "outdoor" else 20.0)
+        )
 
         self.view_3d_mode = "HYBRID"  # "HYBRID" (Metric Depth + BEV Radar) | "POINTCLOUD" (Full 3D)
         self._frame_idx = 0
@@ -189,7 +204,7 @@ class VisionEngine:
             pred_np = interp.squeeze().detach().cpu().numpy()
 
         if self.is_metric_depth:
-            return np.clip(pred_np, 0.20, 20.0).astype(np.float32)
+            return np.clip(pred_np, 0.20, self.max_depth_m).astype(np.float32)
         # Fallback conversion if a relative disparity model is configured
         return np.clip(3.5 / np.maximum(pred_np, 0.25), 0.20, 12.0).astype(np.float32)
 
@@ -506,8 +521,9 @@ class VisionEngine:
             lidar_vis[480 - 196 : 480 - 8, 640 - 188 : 640 - 8] = bev
             title_3d = f"3D POINT CLOUD | Terdekat: {nearest_m:.1f}m"
         else:
-            # Fixed-scale metric closeness heatmap (0.30m..4.20m): close flat wall always glows hot red/orange
-            closeness = np.clip((4.20 - z_meters) / (4.20 - 0.30), 0.0, 1.0)
+            # Fixed-scale metric closeness heatmap (indoor 0.3..4.2m | outdoor 0.3..12.0m)
+            vis_far = 12.0 if self.scene_mode == "outdoor" else 4.20
+            closeness = np.clip((vis_far - z_meters) / (vis_far - 0.30), 0.0, 1.0)
             lidar_vis = cv2.applyColorMap((closeness * 255.0).astype(np.uint8), self.colormap)
             if (w, h) != (640, 480):
                 lidar_vis = cv2.resize(lidar_vis, (640, 480), interpolation=cv2.INTER_AREA)

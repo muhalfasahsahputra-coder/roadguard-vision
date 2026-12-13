@@ -5,6 +5,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from PIL import Image
 import yaml
 
 from copilot_worker import CopilotWorker
@@ -128,6 +129,7 @@ def compose_hud(
     copilot: CopilotWorker,
     cam_label: str,
     paused: bool,
+    rec_gif_progress: str = "",
 ) -> np.ndarray:
     canvas = np.full((720, 1280, 3), (14, 17, 23), dtype=np.uint8)
     canvas[0:480, 0:640] = _fit_panel(result.rgb_vis, 640, 480)
@@ -143,7 +145,9 @@ def compose_hud(
     cv2.rectangle(canvas, (20, 498), (390, 560), (26, 32, 44), -1)
     cv2.rectangle(canvas, (20, 498), (390, 560), z_bgr, 2)
     cv2.putText(canvas, f"STATUS: {result.zone_status}", (34, 538), cv2.FONT_HERSHEY_SIMPLEX, 0.95, z_bgr, 2, cv2.LINE_AA)
-    if paused:
+    if rec_gif_progress:
+        cv2.putText(canvas, rec_gif_progress, (262, 536), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (68, 30, 255), 2, cv2.LINE_AA)
+    elif paused:
         cv2.putText(canvas, "[PAUSED]", (278, 536), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 210, 60), 2, cv2.LINE_AA)
 
     audio_txt = "MUTED" if copilot.muted else "ON"
@@ -178,10 +182,10 @@ def compose_hud(
     # Bottom Keyboard Shortcut Strip
     cv2.putText(
         canvas,
-        "[SPACE] Suara  |  [V] Mode 3D  |  [M] Mute  |  [P] Pause  |  [C] Kamera  |  [R] Putar  |  [F] Mirror  |  [Q] Keluar",
+        "[SPACE] Suara  |  [V] Mode 3D  |  [S] Foto  |  [G] GIF  |  [M] Mute  |  [P] Pause  |  [C] Kamera  |  [R] Putar  |  [F] Mirror  |  [Q] Keluar",
         (22, 704),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.50,
+        0.44,
         (135, 150, 175),
         1,
         cv2.LINE_AA,
@@ -206,11 +210,29 @@ def main() -> int:
     cv2.namedWindow(WINDOW_TITLE, cv2.WINDOW_NORMAL)
     cv2.resizeWindow(WINDOW_TITLE, 1280, 720)
 
+    assets_dir = Path(__file__).resolve().parent / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
     fps_ema = 20.0
     prev_t = time.perf_counter()
     paused = False
     last_frame: np.ndarray | None = None
     last_result = None
+    gif_frames: list[Image.Image] = []
+    gif_recording = False
+    gif_last_sample_t = 0.0
+    gif_target_frames = 32
+
+    def _save_gif_async(frames_to_save: list[Image.Image], out_path: Path) -> None:
+        if not frames_to_save:
+            return
+        frames_to_save[0].save(
+            out_path,
+            save_all=True,
+            append_images=frames_to_save[1:],
+            duration=100,
+            loop=0,
+            optimize=True,
+        )
 
     try:
         while True:
@@ -239,6 +261,7 @@ def main() -> int:
                         force=False,
                     )
 
+            rec_label = f"[REC GIF {len(gif_frames)}/{gif_target_frames}]" if gif_recording else ""
             hud = compose_hud(
                 last_result,
                 fps_ema,
@@ -246,7 +269,22 @@ def main() -> int:
                 copilot,
                 f"Index {cam.source}" if isinstance(cam.source, int) else "Stream",
                 paused,
+                rec_gif_progress=rec_label,
             )
+            if gif_recording and (time.perf_counter() - gif_last_sample_t) >= 0.10:
+                gif_last_sample_t = time.perf_counter()
+                small_rgb = cv2.cvtColor(cv2.resize(hud, (640, 360), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
+                gif_frames.append(Image.fromarray(small_rgb))
+                if len(gif_frames) >= gif_target_frames:
+                    gif_recording = False
+                    threading.Thread(
+                        target=_save_gif_async,
+                        args=(gif_frames[:], assets_dir / "demo_preview.gif"),
+                        daemon=True,
+                    ).start()
+                    gif_frames.clear()
+                    copilot.last_message = "GIF demo tersimpan ke assets/demo_preview.gif"
+                    copilot.last_source = "Capture"
             cv2.imshow(WINDOW_TITLE, hud)
 
             key = cv2.waitKey(1) & 0xFF
@@ -264,6 +302,15 @@ def main() -> int:
                 )
             elif key in (ord("v"), ord("V")):
                 engine.toggle_3d_view()
+            elif key in (ord("s"), ord("S")):
+                out_png = assets_dir / f"screenshot_{time.strftime('%Y%m%d_%H%M%S')}.png"
+                cv2.imwrite(str(out_png), hud)
+                copilot.last_message = f"Screenshot tersimpan: {out_png.name}"
+                copilot.last_source = "Capture"
+            elif key in (ord("g"), ord("G")) and not gif_recording:
+                gif_frames.clear()
+                gif_recording = True
+                gif_last_sample_t = 0.0
             elif key in (ord("m"), ord("M")):
                 copilot.toggle_mute()
             elif key in (ord("p"), ord("P")):
