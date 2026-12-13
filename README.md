@@ -1,11 +1,15 @@
 # RoadGuard Vision — Single-Camera 3D ADAS & Smart Glasses Co-Pilot
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Status: Research Prototype](https://img.shields.io/badge/Status-Experimental%20Prototype-orange.svg)](#known-limitations--safe-use-disclaimer)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg)](https://www.python.org/)
 [![PyTorch CUDA / CPU](https://img.shields.io/badge/PyTorch-CUDA%20%7C%20CPU-EE4C2C.svg)](requirements.txt)
 [![Depth Anything V2 Metric](https://img.shields.io/badge/3D%20Depth-Depth%20Anything%20V2%20Metric-00B4D8.svg)](https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf)
 
-**RoadGuard Vision** is a real-time monocular 3D obstacle perception and spatial guidance system inspired by Tesla Vision, adapted for wearable **Smart Navigation Glasses** (or a landscape smartphone camera streamed to a laptop/projector). It fuses **YOLOv11** multi-object tracking with **Depth Anything V2 Metric** 3D point-cloud reconstruction to warn users of both recognized objects and unlabelled physical barriers (walls, closed doors, pillars, table edges) before impact.
+**RoadGuard Vision** is an **experimental portfolio and research prototype** (not production-ready) for real-time monocular 3D obstacle perception and spatial guidance, adapted for wearable **Smart Navigation Glasses** or a landscape smartphone camera streamed to a laptop/projector. It fuses **YOLOv11** multi-object tracking with **Depth Anything V2 Metric** 3D point-cloud reconstruction to estimate nearby obstacles and unlabelled physical barriers (walls, closed doors, pillars, table edges) before impact.
+
+> [!CAUTION]
+> **Not Production-Ready & Not for Real-Road Reliance:** RoadGuard Vision is a prototype built for controlled indoor demonstrations and technical evaluation. Its monocular 3D distance estimates and end-to-end latency are **not physically ground-truth validated** and **not zero-latency**. **Never rely on this software as a sole or primary safety navigation tool on real roads, sidewalks, or in traffic.**
 
 > **Language Note:** The codebase and documentation are in English, while the on-screen HUD navigation pills and spoken voice alerts are localized in **Bahasa Indonesia** (`id-ID-ArdiNeural`) for live local demonstration.
 
@@ -48,19 +52,19 @@ flowchart LR
 
 ## Technical Pipeline & 3D Collision Formulation
 
-1. **Metric 3D Point-Cloud Reconstruction (`vision_engine.py`)**:
-   - Uses `depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf` by default (`scene_mode: "indoor"`, max 20 m) or `Depth-Anything-V2-Metric-Outdoor-Small-hf` (`scene_mode: "outdoor"`, Virtual KITTI 2, max 80 m) to predict per-pixel distance $Z(u, v)$ in **meters** without per-frame min-max normalization collapse on flat walls.
-   - Subsampled pinhole back-projection on a `160×120` grid ($f \approx 0.82\,W$) maps each pixel to metric 3D coordinates $(X, Y, Z)$:
+1. **Uncalibrated Monocular 3D Point-Cloud Reconstruction (`vision_engine.py`)**:
+   - Uses `depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf` by default (`scene_mode: "indoor"`, max 20 m) or `Depth-Anything-V2-Metric-Outdoor-Small-hf` (`scene_mode: "outdoor"`, Virtual KITTI 2, max 80 m) to estimate per-pixel relative-to-scale depth $Z(u, v)$ without per-frame min-max normalization collapse on flat walls.
+   - Subsampled pinhole back-projection on a `160×120` grid using **assumed uncalibrated intrinsics** ($f \approx 0.82\,W$) maps each pixel to estimated 3D coordinates $(X, Y, Z)$:
      $$X = \frac{u - c_x}{f} Z, \quad Y = \frac{v - c_y}{f} Z$$
-   - Vertical rays outside body clearance ($Y \notin [-0.45\text{ m},\; +0.48\text{ m}]$) are filtered out so floors and ceilings do not trigger false obstacle alerts.
+   - Vertical rays outside body clearance ($Y \notin [-0.45\text{ m},\; +0.48\text{ m}]$) are filtered out so floors and ceilings do not trigger false obstacle alerts. These meter values are **model estimates only** and have **not been ground-truth validated** against physical LiDAR or rangefinders.
 2. **Partial-Overlap Ego-POV Collision Detection**:
    - Solves single-anchor (`BOTTOM_CENTER`) blind spots in close ego-POV scenes by configuring `sv.PolygonZone` with **all 9 bounding-box anchors** combined with a $\ge 12\%$ 2D polygon / 3D physical shoulder-tunnel ($|X| \le 0.50\text{ m}$) intersection rule (`min_corridor_overlap: 0.12`).
    - Obstacles entering the walking corridor are scored using the 25th-percentile surface distance inside the inset bounding box: `BAHAYA` ($\le 1.20\text{ m}$), `WASPADA` ($\le 2.00\text{ m}$), or `AMAN`.
 3. **Unlabelled 3D Wall & Barrier Clustering**:
    - Body-height 3D points inside $|X| \le 0.50\text{ m}$ and $Z \le 2.00\text{ m}$ outside tracked YOLO boxes are clustered via OpenCV contours (`cv2.findContours`), labeling wide close surfaces as `[3D] Dinding/Penghalang` and protruding edges as `[3D] Rintangan 3D`.
 4. **Low-Latency Local Spatial Decision with Asynchronous Voice Feedback (`copilot_worker.py`)**:
-   - By default (`use_gemini: false`), System 2 makes deterministic Indonesian steering decisions locally in **microseconds** based on 3-sector (`kiri`, `tengah`, `kanan`) 3D corridor clearance and plays an instant synthesized dual-tone radar chime on `BAHAYA`.
-   - Spoken voice (`id-ID-ArdiNeural`) is handled asynchronously via `edge-tts` into in-memory `BytesIO` buffers with startup pre-warming and an in-memory phrase cache—providing near-instant playback on cache hits while avoiding video stalls on uncached cold synthesis over network. *(Optional `gemini-3.5-flash` vision narration can be enabled in `config.yaml`.)*
+   - By default (`use_gemini: false`), System 2 makes deterministic Indonesian steering decisions locally in **microseconds** based on 3-sector (`kiri`, `tengah`, `kanan`) 3D corridor clearance and plays a pre-synthesized dual-tone radar chime via `pygame` on `BAHAYA`.
+   - Spoken voice (`id-ID-ArdiNeural`) is handled asynchronously via `edge-tts` into in-memory `BytesIO` buffers with startup pre-warming and an in-memory phrase cache—avoiding video stalls while allowing network TTS synthesis for uncached phrases. This is **not zero-latency**; true camera-to-ear hardware latency (webcam/Wi-Fi stream + inference + OS audio buffer) has **not been formally benchmarked or validated**. *(Optional `gemini-3.5-flash` vision narration can be enabled in `config.yaml`.)*
 
 ---
 
@@ -77,8 +81,9 @@ Measured on `640×480` input frames + `1280×720` full HUD composition (includin
 | AMD Ryzen 7 170 (CPU) | FP32 | `1` *(every frame)* | **0.8** | 1247.7 | 1390.8 |
 
 * **System 1 headless smoke benchmark (`smoke_test.py`):** `14.2 FPS` on RTX 3050 CUDA / `2.3 FPS` on CPU fallback.
-* **System 2 Local Spatial Decision (`100-run avg`):** `1.0 µs` (`< 0.1 ms`), excluding asynchronous `edge-tts` network synthesis on uncached phrases.
-* **Pre-trained Model Baselines:** Uses unmodified official weights (`yolo11n.pt` pre-trained on COCO; `Depth-Anything-V2-Metric-Indoor-Small-hf` / `Outdoor-Small-hf` pre-trained on Hypersim / Virtual KITTI 2). Reproduce hardware numbers locally with `python benchmark.py`.
+* **System 2 Local Spatial Decision (`100-run avg`):** `1.0 µs` (`< 0.1 ms`) for rule evaluation only—**not end-to-end audio/zero-latency**, as it excludes camera capture lag, OS audio buffering, and asynchronous `edge-tts` network synthesis on uncached phrases.
+* **Validation Scope:** `benchmark.py` and `smoke_test.py` measure **software execution timing and synthetic logic checks only**; physical 3D metric accuracy and real-world end-to-end latency have **not been validated**.
+* **Pre-trained Model Baselines:** Uses unmodified official weights (`yolo11n.pt` pre-trained on COCO; `Depth-Anything-V2-Metric-Indoor-Small-hf` / `Outdoor-Small-hf` pre-trained on Hypersim / Virtual KITTI 2). Reproduce software timing numbers locally with `python benchmark.py`.
 
 ### Automated Functional Verification (`smoke_test.py`)
 Both `python smoke_test.py` (CUDA) and `python smoke_test.py --cpu` (forced CPU fallback) pass and verify:
@@ -138,10 +143,11 @@ python -m venv .venv
 
 ## Known Limitations & Safe-Use Disclaimer
 
-* **Uncalibrated Monocular Intrinsics:** 3D back-projection assumes a generic horizontal focal length ($f = 0.82\,W$). Ultra-wide (`0.5×`) smartphone lenses will skew metric distance estimates and require tuning `danger_m` / `tunnel_half_width_m` in `config.yaml`.
+* **Not Production-Ready:** This codebase is an **experimental research and portfolio prototype**. It lacks hardware-in-the-loop certification, fault-tolerant watchdogs, and real-world clinical or automotive validation.
+* **Unvalidated & Uncalibrated 3D Estimates:** 3D back-projection assumes a generic horizontal focal length ($f = 0.82\,W$) and relies on monocular depth estimation without ground-truth rangefinder calibration. Ultra-wide (`0.5×`) smartphone lenses will skew estimated meter distances and require tuning `danger_m` / `tunnel_half_width_m` in `config.yaml`.
 * **Optical Edge Cases:** Transparent glass doors, mirrors, uniform specular glare, and severe low-light motion blur degrade monocular depth accuracy.
-* **Asynchronous Audio & Connectivity:** Uncached `edge-tts` phrases require an internet connection to Microsoft Edge's TTS endpoint; if offline, the synthesized radar chime and on-screen HUD text remain functional.
-* **Safety Notice:** RoadGuard Vision is an **academic and portfolio prototype**, not a certified medical mobility aid or automotive ADAS system. Do not rely on it as a sole safety mechanism in live traffic or hazardous environments.
+* **Asynchronous Audio & Unvalidated End-to-End Latency:** The system is **not zero-latency**. Camera streaming (USB/Wi-Fi), GPU/CPU inference, OS audio buffers, and uncached `edge-tts` network requests all add delay. If offline, the radar chime and on-screen HUD text still operate, while uncached voice synthesis is skipped.
+* **Real-Road Safety Warning:** **Never use or rely on RoadGuard Vision as a sole or primary safety navigation tool on real roads, sidewalks, or in live traffic.** It is not a certified medical mobility aid or automotive ADAS system.
 
 ---
 
