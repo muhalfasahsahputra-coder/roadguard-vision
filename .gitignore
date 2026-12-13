@@ -1,0 +1,29 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Virtual environments & Python cache
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Auto-downloaded model weights & generated audio/media
+*.pt
+*.onnx
+*.safetensors
+*.task
+*.mp3
+assets/*.mp4
+assets/*.avi
+assets/*.mov
+!assets/.gitkeep
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

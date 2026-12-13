@@ -1,0 +1,44 @@
+# RoadGuard Vision — Konfigurasi Utama (Kacamata Pintar Pemandu Jalan & ADAS 3D)
+# Sumber kamera:
+#   0 = Webcam bawaan laptop
+#   1 (atau 2) = Kamera HP via Iriun Webcam / DroidCam (USB atau Wi-Fi)
+#   "http://192.168.1.x:8080/video" = Stream IP Webcam Android (Landscape)
+#   "assets/dashcam.mp4" = File video rekaman untuk demo offline
+source: 0
+camera_width: 640
+camera_height: 480
+mirror: false
+rotation_deg: 0
+
+# Model Deteksi Objek (ultralytics):
+#   "yolo11n.pt" (cepat, COCO 80 kelas penuh jika target_classes kosong [])
+#   atau "yolov8s-worldv2.pt" (open-vocabulary sesuai target_classes)
+detector_model: "yolo11n.pt"
+conf_threshold: 0.28
+# Kosong [] = aktifkan seluruh 80 kelas COCO. Untuk yolov8s-worldv2.pt, isi misal ["person", "chair", "door", "wall"]
+target_classes: []
+
+# Virtual LiDAR 3D Metrik (Hugging Face Depth Anything V2 Metric Indoor)
+depth_model: "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf"
+depth_every_n_frames: 3
+depth_colormap: "TURBO" # "TURBO" atau "INFERNO"
+
+# Zona Koridor Jalan Ego-POV Kacamata (koordinat ternormalisasi 0.0 - 1.0)
+danger_zone_polygon:
+  - [0.18, 0.12]
+  - [0.82, 0.12]
+  - [0.95, 0.98]
+  - [0.05, 0.98]
+
+# Ambang Tabrakan 3D dalam Meter (ruang fisik X, Y, Z)
+depth_thresholds:
+  caution_m: 2.00           # Jarak <= 2.0 meter di jalur jalan = WASPADA
+  danger_m: 1.20            # Jarak <= 1.2 meter di jalur jalan = BAHAYA
+  tunnel_half_width_m: 0.50 # Lebar fisik bahu pemakai +-50 cm di ruang 3D (sumbu X)
+  min_corridor_overlap: 0.12 # Cukup 12% tepi objek masuk jalur untuk terdeteksi akan tertabrak
+
+# AI Co-Pilot & Suara (System 2)
+use_gemini: false           # false = 0ms 3D Spatial Local + pre-cached Edge-TTS (tanpa latensi API)
+copilot_cooldown_sec: 3.5
+gemini_model: "gemini-3.5-flash"
+tts_voice: "id-ID-ArdiNeural"

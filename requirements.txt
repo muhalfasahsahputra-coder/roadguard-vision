@@ -1,0 +1,15 @@
+--extra-index-url https://download.pytorch.org/whl/cu126
+torch==2.14.1+cu126
+torchvision==0.29.1+cu126
+ultralytics>=8.3.0
+supervision>=0.24.0,<0.28.0
+transformers>=4.45.0
+huggingface-hub>=0.25.0
+google-genai>=1.0.0
+edge-tts>=6.1.12
+pygame>=2.6.0
+opencv-python>=4.10.0
+numpy>=1.26.0
+pillow>=10.4.0
+pyyaml>=6.0.1
+python-dotenv>=1.0.1
